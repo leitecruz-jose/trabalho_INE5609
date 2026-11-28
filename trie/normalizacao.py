@@ -1,0 +1,2 @@
+class PalavraInvalidaError(ValueError):
+    pass

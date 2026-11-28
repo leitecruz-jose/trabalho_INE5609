@@ -1,0 +1,2 @@
+class ResultadoCarregamento:
+    pass
