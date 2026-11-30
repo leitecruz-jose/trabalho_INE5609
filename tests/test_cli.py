@@ -42,6 +42,13 @@ class _TrieFake:
         self._palavras.add(normalizada)
         return True
 
+    def excluir(self, palavra: str) -> bool:
+        normalizada = self._normalizar(palavra)
+        if normalizada not in self._palavras:
+            return False
+        self._palavras.remove(normalizada)
+        return True
+
     def buscar_ou_aprender(self, termo: str, limite: int = 3) -> _ResultadoBuscaFake:
         normalizada = self._normalizar(termo)
         sugestoes = [
@@ -224,6 +231,51 @@ class TestCli(unittest.TestCase):
         )
         self.assertIn("Busca cancelada.", saida_esc.getvalue())
         self.assertNotIn("z", trie.listar_todas())
+
+    def test_menu_exclusao_remove_palavra_e_salva_dicionario(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            caminho = Path(tmpdir) / "dicionario.txt"
+            caminho.write_text("amarelo\namor\n", encoding="utf-8")
+            trie = _TrieFake()
+            entradas = iter(["3", "amor", "3", "amor", "3", "casa 2", "0"])
+            saida = io.StringIO()
+
+            with patch("builtins.input", side_effect=lambda _: next(entradas)):
+                with redirect_stdout(saida):
+                    codigo = main.executar_aplicacao(caminho, trie=trie)
+
+            texto_saida = saida.getvalue()
+            self.assertEqual(codigo, 0)
+            self.assertIn("Palavra excluída com sucesso.", texto_saida)
+            self.assertIn("Essa palavra não está cadastrada.", texto_saida)
+            self.assertIn("Entrada inválida:", texto_saida)
+            self.assertEqual(caminho.read_text(encoding="utf-8"), "amarelo\n")
+
+    def test_exclusao_interativa_exibe_palavras_existentes_e_completa_com_tab(
+        self,
+    ) -> None:
+        trie = _TrieFake()
+        for palavra in ("amor", "amarelo", "aviao"):
+            trie.inserir(palavra)
+
+        teclas = iter(["a", "v", "\t", "\r"])
+        saida = io.StringIO()
+
+        resultado = main.ler_prefixo_interativo(
+            trie,
+            lambda: next(teclas),
+            saida=saida,
+            rotulo="Excluir: ",
+            rotulo_sugestoes="Palavras existentes: ",
+            mensagem_vazio="(digite para ver palavras existentes)",
+            mensagem_sem_sugestoes="(nenhuma palavra encontrada)",
+            mensagem_cancelada="Exclusão cancelada.",
+        )
+
+        texto = saida.getvalue()
+        self.assertEqual(resultado, "aviao")
+        self.assertIn("Palavras existentes: amarelo, amor, aviao", texto)
+        self.assertIn("Palavras existentes: aviao", texto)
 
 
 if __name__ == "__main__":

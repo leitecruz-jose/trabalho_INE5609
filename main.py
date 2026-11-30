@@ -36,6 +36,7 @@ def exibir_menu() -> None:
     print("\n=== Autocompletar com Árvore Trie ===")
     print("1 - Cadastrar palavra")
     print("2 - Buscar / autocompletar")
+    print("3 - Excluir palavra")
     print("0 - Sair")
 
 
@@ -52,6 +53,38 @@ def tratar_cadastro(trie: ArvoreTrie) -> None:
         print("Palavra cadastrada com sucesso.")
     else:
         print("Essa palavra já está cadastrada.")
+
+
+def tratar_exclusao(trie: ArvoreTrie) -> None:
+    """Lê e exclui uma palavra cadastrada na Trie, exibindo palavras existentes ao digitar."""
+    if _terminal_interativo():
+        entrada = _ler_busca_no_terminal(
+            trie,
+            instrucao=(
+                "Digite a palavra para excluir "
+                "(Enter confirma, Tab completa, Esc cancela):"
+            ),
+            rotulo="Excluir: ",
+            rotulo_sugestoes="Palavras existentes: ",
+            mensagem_vazio="(digite para ver palavras existentes)",
+            mensagem_sem_sugestoes="(nenhuma palavra encontrada)",
+            mensagem_cancelada="Exclusão cancelada.",
+        )
+        if entrada is None:
+            return
+    else:
+        entrada = input("Digite a palavra para excluir: ")
+
+    try:
+        excluida = trie.excluir(entrada)
+    except PalavraInvalidaError as exc:
+        print(f"Entrada inválida: {exc}")
+        return
+
+    if excluida:
+        print("Palavra excluída com sucesso.")
+    else:
+        print("Essa palavra não está cadastrada.")
 
 
 def _terminal_interativo() -> bool:
@@ -80,15 +113,19 @@ def ler_prefixo_interativo(
     trie: ArvoreTrie,
     ler_tecla: Callable[[], str],
     saida: TextIO | None = None,
+    *,
+    instrucao: str = "Digite para buscar (Enter confirma, Tab completa, Esc cancela):",
+    rotulo: str = "Prefixo: ",
+    rotulo_sugestoes: str = "Sugestões: ",
+    mensagem_vazio: str = "(digite para ver sugestões)",
+    mensagem_sem_sugestoes: str = "(nenhuma — Enter para aprender)",
+    mensagem_cancelada: str = "Busca cancelada.",
 ) -> str | None:
     """Lê teclas em tempo real e atualiza as sugestões da Trie a cada caractere."""
     stream = saida if saida is not None else sys.stdout
     buffer = ""
-    rotulo = "Prefixo: "
 
-    stream.write(
-        "Digite para buscar (Enter confirma, Tab completa, Esc cancela):\n"
-    )
+    stream.write(f"{instrucao}\n")
     # Reserva a linha inferior para evitar rolagem ao redesenhar as sugestões.
     stream.write("\n\x1b[1A")
     stream.flush()
@@ -97,18 +134,18 @@ def ler_prefixo_interativo(
         while True:
             sugestoes, erro = _consultar_sugestoes_em_tempo_real(trie, buffer)
             if not buffer:
-                texto_sugestoes = "(digite para ver sugestões)"
+                texto_sugestoes = mensagem_vazio
             elif erro is not None:
                 texto_sugestoes = f"({erro})"
             elif sugestoes:
                 texto_sugestoes = ", ".join(sugestoes)
             else:
-                texto_sugestoes = "(nenhuma — Enter para aprender)"
+                texto_sugestoes = mensagem_sem_sugestoes
 
             coluna = len(rotulo) + len(buffer)
             stream.write(
                 f"\r\x1b[2K{rotulo}{buffer}\n"
-                f"\r\x1b[2KSugestões: {texto_sugestoes}"
+                f"\r\x1b[2K{rotulo_sugestoes}{texto_sugestoes}"
                 f"\x1b[1A\r\x1b[{coluna}C"
             )
             stream.flush()
@@ -123,7 +160,7 @@ def ler_prefixo_interativo(
                 stream.flush()
                 return buffer
             if tecla == "\x1b":
-                stream.write("\n\r\x1b[2KBusca cancelada.\n")
+                stream.write(f"\n\r\x1b[2K{mensagem_cancelada}\n")
                 stream.flush()
                 return None
             if tecla == "\t":
@@ -141,7 +178,7 @@ def ler_prefixo_interativo(
         raise
 
 
-def _ler_busca_no_terminal(trie: ArvoreTrie) -> str | None:
+def _ler_busca_no_terminal(trie: ArvoreTrie, **opcoes: str) -> str | None:
     """Configura o terminal em modo caractere-a-caractere e lê o prefixo."""
     if msvcrt is not None and termios is None:
         def _ler_tecla_windows() -> str:
@@ -151,7 +188,7 @@ def _ler_busca_no_terminal(trie: ArvoreTrie) -> str | None:
                 return "\x00"
             return tecla
 
-        return ler_prefixo_interativo(trie, _ler_tecla_windows)
+        return ler_prefixo_interativo(trie, _ler_tecla_windows, **opcoes)
 
     assert termios is not None and tty is not None
     fd = sys.stdin.fileno()
@@ -160,7 +197,7 @@ def _ler_busca_no_terminal(trie: ArvoreTrie) -> str | None:
     def _ler_tecla_posix() -> str:
         tecla = sys.stdin.read(1)
         if tecla == "\x1b" and select is not None:
-            # Descarta sequências de escape (ex.: setas) para não cancelar a busca.
+            # Descarta sequências de escape (ex.: setas) para não cancelar a operação.
             if select.select([fd], [], [], 0.02)[0]:
                 while select.select([fd], [], [], 0.01)[0]:
                     sys.stdin.read(1)
@@ -169,7 +206,7 @@ def _ler_busca_no_terminal(trie: ArvoreTrie) -> str | None:
 
     try:
         tty.setcbreak(fd)
-        return ler_prefixo_interativo(trie, _ler_tecla_posix)
+        return ler_prefixo_interativo(trie, _ler_tecla_posix, **opcoes)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, config_original)
 
@@ -237,11 +274,13 @@ def executar_aplicacao(
                 tratar_cadastro(arvore)
             elif opcao == "2":
                 tratar_busca(arvore)
+            elif opcao == "3":
+                tratar_exclusao(arvore)
             elif opcao == "0":
                 print("Encerrando...")
                 break
             else:
-                print("Opção inválida. Escolha 1, 2 ou 0.")
+                print("Opção inválida. Escolha 1, 2, 3 ou 0.")
     except KeyboardInterrupt:
         print("\nEncerrando (Ctrl+C)...")
     except EOFError:

@@ -56,6 +56,32 @@ class ArvoreTrie:
         self.total += 1
         return True
 
+    def excluir(self, palavra: str) -> bool:
+        """Remove uma palavra cadastrada, podando nós sem uso, e retorna True se existia."""
+        palavra = normalizar(palavra)
+        no = self.raiz
+        caminho: list[tuple[NoTrie, str]] = []
+        for letra in palavra:
+            filho = no.filhos.get(letra)
+            if filho is None:
+                return False
+            caminho.append((no, letra))
+            no = filho
+
+        if not no.eh_fim_de_palavra:
+            return False
+
+        no.eh_fim_de_palavra = False
+        self.total -= 1
+
+        for pai, letra in reversed(caminho):
+            filho = pai.filhos[letra]
+            if filho.eh_fim_de_palavra or filho.filhos:
+                break
+            del pai.filhos[letra]
+
+        return True
+
     def _localizar(self, texto: str) -> NoTrie | None:
         """Segue o caminho do texto normalizado e retorna seu último nó."""
         no = self.raiz
