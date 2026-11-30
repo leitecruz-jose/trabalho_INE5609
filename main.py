@@ -1,6 +1,23 @@
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
+
+try:
+    import select
+    import termios
+    import tty
+except ImportError:
+    select = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 
 from trie.arvore_trie import ArvoreTrie
 from trie.normalizacao import PalavraInvalidaError
@@ -37,9 +54,135 @@ def tratar_cadastro(trie: ArvoreTrie) -> None:
         print("Essa palavra já está cadastrada.")
 
 
+def _terminal_interativo() -> bool:
+    """Retorna True se stdin e stdout estiverem conectados a um terminal interativo."""
+    try:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return False
+    except (AttributeError, OSError, ValueError):
+        return False
+    return (termios is not None and tty is not None) or msvcrt is not None
+
+
+def _consultar_sugestoes_em_tempo_real(
+    trie: ArvoreTrie, prefixo: str
+) -> tuple[list[str], str | None]:
+    """Consulta sugestões na Trie sem acionar o aprendizado automático."""
+    if not prefixo:
+        return [], None
+    try:
+        return trie.autocompletar(prefixo, limite=LIMITE_SUGESTOES), None
+    except PalavraInvalidaError as exc:
+        return [], str(exc)
+
+
+def ler_prefixo_interativo(
+    trie: ArvoreTrie,
+    ler_tecla: Callable[[], str],
+    saida: TextIO | None = None,
+) -> str | None:
+    """Lê teclas em tempo real e atualiza as sugestões da Trie a cada caractere."""
+    stream = saida if saida is not None else sys.stdout
+    buffer = ""
+    rotulo = "Prefixo: "
+
+    stream.write(
+        "Digite para buscar (Enter confirma, Tab completa, Esc cancela):\n"
+    )
+    # Reserva a linha inferior para evitar rolagem ao redesenhar as sugestões.
+    stream.write("\n\x1b[1A")
+    stream.flush()
+
+    try:
+        while True:
+            sugestoes, erro = _consultar_sugestoes_em_tempo_real(trie, buffer)
+            if not buffer:
+                texto_sugestoes = "(digite para ver sugestões)"
+            elif erro is not None:
+                texto_sugestoes = f"({erro})"
+            elif sugestoes:
+                texto_sugestoes = ", ".join(sugestoes)
+            else:
+                texto_sugestoes = "(nenhuma — Enter para aprender)"
+
+            coluna = len(rotulo) + len(buffer)
+            stream.write(
+                f"\r\x1b[2K{rotulo}{buffer}\n"
+                f"\r\x1b[2KSugestões: {texto_sugestoes}"
+                f"\x1b[1A\r\x1b[{coluna}C"
+            )
+            stream.flush()
+
+            tecla = ler_tecla()
+            if tecla in ("", "\x04"):
+                raise EOFError
+            if tecla == "\x03":
+                raise KeyboardInterrupt
+            if tecla in ("\r", "\n"):
+                stream.write("\n\r\x1b[2K")
+                stream.flush()
+                return buffer
+            if tecla == "\x1b":
+                stream.write("\n\r\x1b[2KBusca cancelada.\n")
+                stream.flush()
+                return None
+            if tecla == "\t":
+                if sugestoes:
+                    buffer = sugestoes[0]
+                continue
+            if tecla in ("\x7f", "\x08"):
+                buffer = buffer[:-1]
+                continue
+            if tecla.isprintable():
+                buffer += tecla
+    except (KeyboardInterrupt, EOFError):
+        stream.write("\n\r\x1b[2K")
+        stream.flush()
+        raise
+
+
+def _ler_busca_no_terminal(trie: ArvoreTrie) -> str | None:
+    """Configura o terminal em modo caractere-a-caractere e lê o prefixo."""
+    if msvcrt is not None and termios is None:
+        def _ler_tecla_windows() -> str:
+            tecla = msvcrt.getwch()
+            if tecla in ("\x00", "\xe0"):
+                msvcrt.getwch()
+                return "\x00"
+            return tecla
+
+        return ler_prefixo_interativo(trie, _ler_tecla_windows)
+
+    assert termios is not None and tty is not None
+    fd = sys.stdin.fileno()
+    config_original = termios.tcgetattr(fd)
+
+    def _ler_tecla_posix() -> str:
+        tecla = sys.stdin.read(1)
+        if tecla == "\x1b" and select is not None:
+            # Descarta sequências de escape (ex.: setas) para não cancelar a busca.
+            if select.select([fd], [], [], 0.02)[0]:
+                while select.select([fd], [], [], 0.01)[0]:
+                    sys.stdin.read(1)
+                return "\x00"
+        return tecla
+
+    try:
+        tty.setcbreak(fd)
+        return ler_prefixo_interativo(trie, _ler_tecla_posix)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, config_original)
+
+
 def tratar_busca(trie: ArvoreTrie) -> None:
     """Busca sugestões por prefixo ou aprende automaticamente se não houver sugestões."""
-    entrada = input("Digite o prefixo ou palavra para buscar: ")
+    if _terminal_interativo():
+        entrada = _ler_busca_no_terminal(trie)
+        if entrada is None:
+            return
+    else:
+        entrada = input("Digite o prefixo ou palavra para buscar: ")
+
     try:
         resultado = trie.buscar_ou_aprender(entrada, limite=LIMITE_SUGESTOES)
     except PalavraInvalidaError as exc:

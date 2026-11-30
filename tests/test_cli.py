@@ -60,6 +60,12 @@ class _TrieFake:
             aprendida=True,
         )
 
+    def autocompletar(self, prefixo: str, limite: int = 3) -> list[str]:
+        normalizada = self._normalizar(prefixo)
+        return [
+            p for p in sorted(self._palavras) if p.startswith(normalizada)
+        ][:limite]
+
     def listar_todas(self) -> list[str]:
         return sorted(self._palavras)
 
@@ -177,6 +183,47 @@ class TestCli(unittest.TestCase):
             self.assertIn("não será sobrescrito", saida.getvalue())
             self.assertIn("Salvamento ignorado", saida.getvalue())
             self.assertEqual(caminho.read_bytes(), conteudo_corrompido)
+
+    def test_busca_interativa_atualiza_sugestoes_por_tecla_sem_aprender_antes_do_enter(
+        self,
+    ) -> None:
+        trie = _TrieFake()
+        for palavra in ("amor", "amarelo", "aviao"):
+            trie.inserir(palavra)
+
+        # Digita 'a', 'v', 'x' (não existe), apaga 'x' (backspace), confirma com Enter
+        teclas = iter(["a", "v", "x", "\x7f", "\r"])
+        saida = io.StringIO()
+
+        resultado = main.ler_prefixo_interativo(trie, lambda: next(teclas), saida=saida)
+
+        texto = saida.getvalue()
+        self.assertEqual(resultado, "av")
+        self.assertIn("Sugestões: amarelo, amor, aviao", texto)
+        self.assertIn("Sugestões: aviao", texto)
+        self.assertIn("Sugestões: (nenhuma — Enter para aprender)", texto)
+        # 'avx' nunca deve ter sido aprendido durante a digitação
+        self.assertNotIn("avx", trie.listar_todas())
+
+    def test_busca_interativa_tab_completa_e_esc_cancela(self) -> None:
+        trie = _TrieFake()
+        for palavra in ("amor", "amarelo", "aviao"):
+            trie.inserir(palavra)
+
+        teclas_tab = iter(["a", "v", "\t", "\r"])
+        saida_tab = io.StringIO()
+        self.assertEqual(
+            main.ler_prefixo_interativo(trie, lambda: next(teclas_tab), saida=saida_tab),
+            "aviao",
+        )
+
+        teclas_esc = iter(["z", "\x1b"])
+        saida_esc = io.StringIO()
+        self.assertIsNone(
+            main.ler_prefixo_interativo(trie, lambda: next(teclas_esc), saida=saida_esc)
+        )
+        self.assertIn("Busca cancelada.", saida_esc.getvalue())
+        self.assertNotIn("z", trie.listar_todas())
 
 
 if __name__ == "__main__":
